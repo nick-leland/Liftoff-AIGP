@@ -13,11 +13,11 @@ BepInEx 5 mod pack and CLI installer for running **AI Grand Prix (AIGP)** gates 
 
 Requirements:
 
-- Windows* + Liftoff (Steam)
+- Windows or macOS + Liftoff (Steam)
 - Python 3.10+ (standard library only — no `pip install` needed)
 - Optional: .NET 8 SDK only if you want to recompile from C# source (`--build`); prebuilt binaries are included.
 
-*Linux/MacOS should work but will require custom install*
+*Linux requires a custom install.*
 
 Run the interactive CLI installer — it auto-detects your Steam Liftoff folder, optionally installs BepInEx 5 if missing, and lets you choose `AigpGateMod`, `MiniflightBridge`, or **both**:
 
@@ -27,6 +27,9 @@ Run the interactive CLI installer — it auto-detects your Steam Liftoff folder,
 # or:
 python install.py
 ```
+
+On macOS, use `python3 install.py --mods bridge --install-bepinex --yes`.
+Set the Steam launch options to `"<Liftoff directory>/run_bepinex.sh" %command%`, using the directory printed by `python3 install.py --status`.
 
 ### Non-interactive CLI Usage
 
