@@ -21,6 +21,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -31,10 +32,13 @@ REPO_ROOT = Path(__file__).resolve().parent
 MODS_DIR = REPO_ROOT / "mods"
 PREBUILT_DIR = REPO_ROOT / "prebuilt"
 
-BEPINEX_VERSION = "5.4.23.2"
+MACOS = sys.platform == "darwin"
+LIFTOFF_PLAYER = Path("Liftoff.app/Contents/MacOS/Liftoff" if MACOS else "Liftoff.exe")
+BEPINEX_PLATFORM = "macos_universal" if MACOS else "win_x64"
+BEPINEX_VERSION = "5.4.23.6" if MACOS else "5.4.23.2"
 BEPINEX_ZIP_URL = (
     f"https://github.com/BepInEx/BepInEx/releases/download/v{BEPINEX_VERSION}/"
-    f"BepInEx_win_x64_{BEPINEX_VERSION}.zip"
+    f"BepInEx_{BEPINEX_PLATFORM}_{BEPINEX_VERSION}.zip"
 )
 
 MOD_INFO = {
@@ -87,6 +91,9 @@ def parse_mod_selection(spec: str) -> list[str]:
 
 
 def _steam_root_paths() -> list[Path]:
+    if MACOS:
+        root = Path.home() / "Library" / "Application Support" / "Steam"
+        return [root] if root.is_dir() else []
     roots: list[Path] = []
     if sys.platform == "win32":
         try:
@@ -132,14 +139,19 @@ def _steam_library_folders(steam_root: Path) -> list[Path]:
     return libs
 
 
+def _liftoff_folder(path: Path) -> Path | None:
+    path = path.expanduser()
+    if MACOS and path.name == "Liftoff.app":
+        path = path.parent
+    return path.resolve() if (path / LIFTOFF_PLAYER).is_file() else None
+
+
 def detect_liftoff_dir(explicit: Path | None = None) -> Path | None:
     if explicit is not None:
-        return explicit if (explicit / "Liftoff.exe").exists() else None
+        return _liftoff_folder(explicit)
     env_dir = os.environ.get("LIFTOFF_DIR")
-    if env_dir:
-        p = Path(env_dir)
-        if (p / "Liftoff.exe").exists():
-            return p
+    if env_dir and (folder := _liftoff_folder(Path(env_dir))) is not None:
+        return folder
     checked: set[Path] = set()
     for root in _steam_root_paths():
         for lib in _steam_library_folders(root):
@@ -147,19 +159,23 @@ def detect_liftoff_dir(explicit: Path | None = None) -> Path | None:
             if candidate in checked:
                 continue
             checked.add(candidate)
-            if (candidate / "Liftoff.exe").exists():
-                return candidate
+            if (folder := _liftoff_folder(candidate)) is not None:
+                return folder
     return None
 
 
 def has_bepinex(liftoff_dir: Path) -> bool:
+    if MACOS:
+        return all((liftoff_dir / name).is_file() for name in (
+            "BepInEx/core/BepInEx.dll", "run_bepinex.sh", "libdoorstop.dylib",
+        ))
     return (liftoff_dir / "BepInEx" / "core" / "BepInEx.dll").exists() and (
         (liftoff_dir / "winhttp.dll").exists() or (liftoff_dir / "doorstop_config.ini").exists()
     )
 
 
 def install_bepinex(liftoff_dir: Path) -> None:
-    print(f"Downloading BepInEx {BEPINEX_VERSION} (win_x64)...")
+    print(f"Downloading BepInEx {BEPINEX_VERSION} ({BEPINEX_PLATFORM})...")
     with tempfile.TemporaryDirectory() as tmp:
         zip_path = Path(tmp) / "bepinex.zip"
         urllib.request.urlretrieve(BEPINEX_ZIP_URL, zip_path)
@@ -187,6 +203,8 @@ def build_mod(mod_key: str, liftoff_dir: Path) -> Path:
         "Release",
         f"-p:LiftoffDir={liftoff_dir}",
     ]
+    if MACOS:
+        cmd.append(f"-p:ManagedDir={liftoff_dir / 'Liftoff.app/Contents/Resources/Data/Managed'}")
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode != 0:
         print(res.stdout)
@@ -201,6 +219,10 @@ def build_mod(mod_key: str, liftoff_dir: Path) -> Path:
 
 def install_mod(mod_key: str, liftoff_dir: Path, *, build_from_source: bool, update_prebuilt: bool = False) -> None:
     info = MOD_INFO[mod_key]
+    if MACOS:
+        launcher = liftoff_dir / "run_bepinex.sh"
+        if not os.access(launcher, os.X_OK):
+            launcher.chmod(launcher.stat().st_mode | stat.S_IXUSR)
     plugins_dir = liftoff_dir / "BepInEx" / "plugins"
     plugins_dir.mkdir(parents=True, exist_ok=True)
 
@@ -271,11 +293,10 @@ def print_status(liftoff_dir: Path) -> None:
 
 def prompt_liftoff_dir() -> Path:
     while True:
-        raw = input("Enter path to your Liftoff folder (containing Liftoff.exe): ").strip().strip('"')
-        p = Path(raw)
-        if (p / "Liftoff.exe").exists():
-            return p
-        print(f"  Liftoff.exe not found in {p}. Try again.")
+        raw = input(f"Enter path to your Liftoff folder (containing {LIFTOFF_PLAYER.parts[0]}): ").strip().strip('"')
+        if (folder := _liftoff_folder(Path(raw))) is not None:
+            return folder
+        print(f"  {LIFTOFF_PLAYER.parts[0]} not found at {raw}. Try again.")
 
 
 def interactive_flow(liftoff_dir: Path, *, build_from_source: bool, update_prebuilt: bool) -> int:
@@ -366,7 +387,7 @@ def main(argv: list[str] | None = None) -> int:
     if liftoff_dir is None:
         if args.yes or args.liftoff_dir is not None:
             print(
-                f"ERROR: Could not find Liftoff.exe"
+                f"ERROR: Could not find {LIFTOFF_PLAYER.parts[0]}"
                 + (f" in {args.liftoff_dir}" if args.liftoff_dir else " in Steam libraries")
                 + ". Pass --liftoff-dir PATH.",
                 file=sys.stderr,
