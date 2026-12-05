@@ -1,0 +1,15 @@
+# .NET build artifacts
+mods/**/bin/
+mods/**/obj/
+*.user
+*.suo
+.vs/
+
+# Python cache
+__pycache__/
+*.py[cod]
+.venv/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
